@@ -1,0 +1,16 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function userDoc() { return get(/databases/$(database)/documents/users/$(request.auth.uid)); }
+    function isActive() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && userDoc().data.ativo == true && userDoc().data.aprovado == true; }
+    function isAdmin() { return isActive() && userDoc().data.perfil == "admin"; }
+    function isAgent() { return isActive() && userDoc().data.perfil in ["agente", "admin"]; }
+    match /users/{userId} { allow create: if signedIn() && request.auth.uid == userId; allow read: if signedIn() && (request.auth.uid == userId || isAdmin()); allow update: if signedIn() && (request.auth.uid == userId || isAdmin()); allow delete: if isAdmin(); }
+    match /moradores/{docId} { allow read, create, update: if isAgent(); allow delete: if isAdmin(); }
+    match /atendimentos/{docId} { allow read, create, update: if isAgent(); allow delete: if isAdmin(); }
+    match /visitas/{docId} { allow read, create, update: if isAgent(); allow delete: if isAdmin(); }
+    match /alertas/{docId} { allow read, create: if isAgent(); allow update, delete: if isAdmin(); }
+    match /auditoria/{docId} { allow create: if isActive(); allow read: if isAdmin(); allow update, delete: if false; }
+  }
+}
