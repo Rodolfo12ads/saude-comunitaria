@@ -1,9 +1,10 @@
 import { useLocation } from 'react-router-dom';
 import { ModuleIcon } from './BrandIcon';
-import React, { useState, useEffect } from 'react';
-import { AlertCircle, CheckCircle2, Search } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { AlertCircle, CheckCircle2, X } from 'lucide-react';
 import { collection, getDocs, query, orderBy, startAt, endAt, limit } from 'firebase/firestore';
 import { db } from '../firebase';
+import { normalizarNome } from '../utils/busca';
 export const fmt = n => Number(n ?? 0).toLocaleString('pt-BR');
 export function dateLabel(value) { if (!value)
     return 'Não informado'; if (typeof value?.toDate === 'function')
@@ -17,24 +18,41 @@ export function Empty({ children }) { return <div className="empty-state">{child
 export function Workspace({ form, list, formTitle = 'Cadastrar', listTitle = 'Consultar', tab, setTab }) { return <><div className="workspace-tabs" role="tablist" aria-label="Modo da página"><button role="tab" aria-selected={tab === 'form'} onClick={() => setTab('form')}>{formTitle}</button><button role="tab" aria-selected={tab === 'list'} onClick={() => setTab('list')}>{listTitle}</button></div><div className="workspace-grid"><section className="content-card" data-hidden={tab !== 'form'}>{form}</section><section className="content-card" data-hidden={tab !== 'list'}>{list}</section></div></>; }
 export function Pager({ data }) { return <><Feedback error={data.error}/>{data.loading && <p className="muted" role="status">Carregando registros...</p>}<div className="pagination"><button type="button" className="secondary-btn" onClick={data.prev} disabled={data.loading || data.page === 0}>Anterior</button><small className="caption">Página {data.page + 1}</small><button type="button" className="secondary-btn" onClick={data.next} disabled={data.loading || !data.hasNext}>Próxima</button></div></>; }
 export function DemoMark({ record }) { return (record?.origemTeste || record?.id?.startsWith('demo_') || String(record?.moradorId || '').startsWith('demo_')) ? <span className="status demo">Demonstração</span> : null; }
-export function SearchBox({ onSearch, label = 'Pesquisar por nome (início exato)' }) { const [text, setText] = useState(''); return <form className="toolbar" onSubmit={e => { e.preventDefault(); onSearch(text.trim()); }}><input aria-label={label} placeholder={label} value={text} onChange={e => setText(e.target.value)}/><button className="secondary-btn"><Search size={16}/> Buscar</button><button type="button" className="secondary-btn" onClick={() => { setText(''); onSearch(''); }}>Limpar</button></form>; }
+export function SearchBox({ onSearch, label = 'Pesquisar por nome' }) {
+  const [text, setText] = useState('');
+  const callback = useRef(onSearch);
+  callback.current = onSearch;
+  useEffect(() => {
+    const timer = setTimeout(() => callback.current(text.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [text]);
+  return <div className="toolbar"><input aria-label={label} placeholder={label} value={text} onChange={e => setText(e.target.value)} autoComplete="off"/>{text && <button type="button" className="secondary-btn" onClick={() => { setText(''); callback.current(''); }}><X size={16}/> Limpar</button>}</div>;
+}
 export function ResidentPicker({ value, name, onSelect }) {
-    const [term, setTerm] = useState(''), [items, setItems] = useState([]), [busy, setBusy] = useState(false), [error, setError] = useState('');
-    useEffect(() => { let live = true; const t = term.trim(); setItems([]); setError(''); if (t.length < 2) {
-        setBusy(false);
-        return;
-    } setBusy(true); const timer = setTimeout(async () => { try {
-        const snap = await getDocs(query(collection(db, 'moradores'), orderBy('nome'), startAt(t), endAt(t + '\uf8ff'), limit(20)));
-        if (live)
-            setItems(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    }
-    catch {
-        if (live)
-            setError('Não foi possível consultar moradores.');
-    }
-    finally {
-        if (live)
-            setBusy(false);
-    } }, 350); return () => { live = false; clearTimeout(timer); }; }, [term]);
-    return <div className="field"><label>Buscar morador<input value={term} onChange={e => setTerm(e.target.value)} placeholder="Ex.: Maria (use a inicial maiúscula)" autoComplete="off"/></label><small className="caption">Digite ao menos 2 letras. Até 20 resultados por busca.</small>{busy && <small role="status">Buscando...</small>}<Feedback error={error}/>{term.trim().length >= 2 && !busy && !error && items.length === 0 && <small className="muted">Nenhum morador encontrado.</small>}<label>Morador selecionado<select required value={value} onChange={e => { const v = e.target.value; const m = items.find(x => x.id === v); onSelect(m || null); }}><option value="">Selecione o morador</option>{value && !items.some(x => x.id === value) && <option value={value}>{name}</option>}{items.map(m => <option key={m.id} value={m.id}>{m.nome} — {m.bairro || 'Sem bairro'}{m.id.startsWith('demo_') ? ' (demo)' : ''} · {m.id.slice(-5)}</option>)}</select></label></div>;
+  const [term, setTerm] = useState(''), [items, setItems] = useState([]), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  useEffect(() => {
+    let live = true;
+    const t = normalizarNome(term);
+    setItems([]); setError('');
+    if (!t || value) { setBusy(false); return; }
+    setBusy(true);
+    const timer = setTimeout(async () => {
+      try {
+        const snap = await getDocs(query(collection(db, 'moradores'), orderBy('nomeBusca'), startAt(t), endAt(t + '\uf8ff'), limit(20)));
+        if (live) setItems(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      } catch (e) {
+        if (live) setError('Não foi possível consultar moradores.');
+      } finally { if (live) setBusy(false); }
+    }, 250);
+    return () => { live = false; clearTimeout(timer); };
+  }, [term, value]);
+  return <div className="field">
+    {value ? <div className="notice"><strong>Morador selecionado: {name}</strong><div className="row-actions"><button type="button" onClick={() => { onSelect(null); setTerm(''); }}>Trocar morador</button></div></div> : <>
+      <label>Buscar morador<input value={term} onChange={e => setTerm(e.target.value)} placeholder="Digite o início do nome" autoComplete="off"/></label>
+      <small className="caption">Resultados automáticos (até 20 por busca).</small>
+      {busy && <small role="status">Buscando...</small>}<Feedback error={error}/>
+      {term.trim() && !busy && !error && !items.length && <small className="muted">Nenhum morador encontrado.</small>}
+      {items.length > 0 && <div className="resident-suggestions" aria-label="Resultados da busca">{items.map(m => <button type="button" className="resident-suggestion" key={m.id} onClick={() => { onSelect(m); setTerm(''); }}><strong>{m.nome}</strong><small>{m.bairro || 'Sem bairro'} • {m.cpfOuCns || 'Documento não informado'}</small><DemoMark record={m}/></button>)}</div>}
+    </>}
+  </div>;
 }

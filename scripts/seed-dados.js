@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
 import { initializeApp } from "firebase/app";
+import { normalizarNome } from "../src/utils/busca.js";
+import { validarCPF } from "../src/utils/validators.js";
 import { getAuth, signInWithEmailAndPassword, signOut } from "firebase/auth";
 import {
   collection, doc, getFirestore, writeBatch, serverTimestamp, getDoc, getDocs, query, orderBy, documentId, startAt, endAt, limit, startAfter
@@ -44,10 +46,10 @@ const lastNames = ["Silva","Santos","Oliveira","Souza","Pereira","Costa","Rodrig
 const streets = ["Rua das Flores","Rua São José","Avenida Brasil","Rua Tiradentes","Rua Sete de Setembro","Rua Minas Gerais","Rua das Acácias","Rua Boa Vista","Rua Santa Rita","Rua dos Ipês"];
 const neighborhoods = ["Centro","Jardim América","Vila Betânia","Santos Reis","Jardim São Carlos","Pinheirinho","Vista Grande","Santa Luzia","Novo Horizonte","Aparecida"];
 const conditions = ["Hipertensão","Diabetes","Hipertensão, diabetes","Asma","Nenhuma condição relatada","Colesterol elevado","Hipertensão"];
-const medicines = ["Losartana (registro fictício)","Metformina (registro fictício)","Uso contínuo não informado","Nenhum medicamento informado","Acompanhamento na unidade"];
+const medicines = ["Losartana","Metformina","Uso contínuo não informado","Nenhum medicamento informado","Acompanhamento na unidade"];
 const types = ["Visita domiciliar","Orientação de saúde","Triagem","Acompanhamento","Encaminhamento","Vacinação"];
 const motives = ["Acompanhamento de rotina","Verificação de pressão arterial","Orientação preventiva","Acompanhamento de vacinação","Atualização cadastral","Acompanhamento familiar"];
-const notes = ["Registro demonstrativo para teste do sistema.","Morador orientado sobre acompanhamento na unidade.","Dados simulados, sem validade clínica.","Atendimento fictício para validação de relatórios."];
+const notes = ["Acompanhamento de rotina registrado.","Morador orientado sobre acompanhamento na unidade.","Orientações de prevenção e autocuidado.","Atualização das informações de saúde."];
 
 function rng(seed) {
   let x = seed >>> 0;
@@ -68,19 +70,22 @@ const ageBirth = () => {
 function nameFor(i) {
   return `${pick(firstNames)} ${pick(lastNames)} ${pick(lastNames)}`;
 }
+function cpfDemonstracao(i) { const base = String(i).padStart(9, '0'); const cpf = base + '00'; return validarCPF(cpf) ? base + '01' : cpf; }
 function makeResident(i, uid) {
   const {date, age} = ageBirth();
   const cond = pick(conditions);
+  const nome = nameFor(i);
+  const deficiencia = random() < 0.06;
   return {
-    nome: nameFor(i),
+    nome, nomeBusca: normalizarNome(nome),
     origemTeste: true,
-    cpfOuCns: `TESTE-${pad(i,8)}`,
-    documentoLimpo: `TESTE-${pad(i,8)}`,
+    cpfOuCns: cpfDemonstracao(i),
+    documentoLimpo: cpfDemonstracao(i),
     nascimento: date,
     idade: age,
     telefone: "",
     cep: "00000-000",
-    endereco: `Endereço fictício ${i}`,
+    endereco: streets[(i - 1) % streets.length],
     bairro: pick(neighborhoods),
     cidade: "Alfenas",
     uf: "MG",
@@ -88,12 +93,12 @@ function makeResident(i, uid) {
     complemento: "",
     condicoes: cond === "Nenhuma condição relatada" ? "" : cond,
     medicamentos: pick(medicines),
-    vacinas: "REGISTRO FICTÍCIO — calendário vacinal demonstrativo",
+    vacinas: "Situação vacinal a verificar",
     gestante: age >= 15 && age <= 45 && random() < 0.035,
     acamado: age >= 60 && random() < 0.04,
-    deficiencia: random() < 0.06,
-    tipoDeficiencia: random() < 0.06 ? "Informação fictícia para teste" : "",
-    observacoes: "DADO FICTÍCIO — não utilizar para atendimento real.",
+    deficiencia,
+    tipoDeficiencia: deficiencia ? "Não especificada" : "",
+    observacoes: "Acompanhamento pela equipe de saúde.",
     risco: random() < 0.12 ? "alto" : random() < 0.35 ? "medio" : "baixo",
     fotoMorador: "",
     criadoPor: uid,
@@ -144,6 +149,7 @@ async function seed(uid) {
       data: {
         moradorId: residentIds[index],
         moradorNome: resident.nome,
+        moradorNomeBusca: normalizarNome(resident.nome),
         dataHora: dateTime(d),
         motivo: pick(motives),
         status,
@@ -162,11 +168,13 @@ async function seed(uid) {
       data: {
         moradorId: residentIds[index],
         moradorNome: resident.nome,
+        moradorNomeBusca: normalizarNome(resident.nome),
+        ...(status === "realizada" ? { visitaId: `${PREFIX}visita_${pad(i)}` } : {}),
         tipo: pick(types),
         data: isoDate(aDate),
         observacoes: pick(notes),
-        encaminhamento: random() < 0.18 ? "Encaminhamento demonstrativo para unidade de saúde" : "",
-        sinaisVitais: random() < 0.5 ? "PA simulada 120x80; dados sem validade clínica" : "",
+        encaminhamento: random() < 0.18 ? "Encaminhamento para unidade de saúde" : "",
+        sinaisVitais: random() < 0.5 ? "PA: 120/80 mmHg" : "",
         criadoPor: uid,
         criadoEm: serverTimestamp(),
         origemTeste: true
@@ -208,6 +216,111 @@ async function corrigirNomes() {
     }
   }
   console.log("Correção concluída.");
+}
+
+
+async function atualizarDados() {
+  const visitMap = new Map();
+  const stamp = /^(?:TESTE\s*-\s*)/i;
+  for (const [name, stem, field, indexField] of [["moradores","morador","nome","nomeBusca"],["visitas","visita","moradorNome","moradorNomeBusca"],["atendimentos","atendimento","moradorNome","moradorNomeBusca"]]) {
+    let cursor = null, total = 0, scanned = 0;
+    for (;;) {
+      const snap = await getDocs(query(collection(db,name),orderBy(documentId()),...(cursor ? [startAfter(cursor)] : []),limit(BATCH_SIZE)));
+      if (snap.empty) break;
+      const batch = writeBatch(db);
+      let changed = 0;
+      for (const item of snap.docs) {
+        const d = item.data(), patch = {};
+        const match = item.id.match(new RegExp('^demo_' + stem + '_(\\d{5})
+  // IDs fixos: apaga apenas os documentos criados por este script.
+  for (const [name, count, stem] of [
+    ["visitas", COUNTS.visitas, "visita"],
+    ["atendimentos", COUNTS.atendimentos, "atendimento"],
+    ["moradores", COUNTS.moradores, "morador"],
+  ]) {
+    console.log(`Removendo ${name} de teste...`);
+    const items = Array.from({length:count}, (_,i) => ({
+      id: `${PREFIX}${stem}_${pad(i+1)}`, delete: true
+    }));
+    await commitItems(items, name, count);
+  }
+  console.log("Registros fictícios removidos.");
+}
+
+const rl = readline.createInterface({input, output});
+try {
+  console.log(`Projeto Firebase: ${config.projectId}. Use somente ambiente de teste.`);
+  const email = await rl.question("E-mail do administrador aprovado no app: ");
+  const password = await rl.question("Senha: ");
+  const mode = (process.argv[2] || "seed").toLowerCase();
+  if (!["seed","cleanup","corrigir-nomes","atualizar-dados"].includes(mode)) throw new Error("Use: node scripts/seed-dados.js seed, cleanup, corrigir-nomes ou atualizar-dados");
+  if (mode === "seed") {
+    console.log(`ATENÇÃO: serão gravados ${Object.values(COUNTS).reduce((a,b)=>a+b,0)} documentos de teste no projeto ${config.projectId}.`);
+    const confirm = await rl.question("Digite GERAR para continuar: ");
+    if (confirm !== "GERAR") { console.log("Operação cancelada."); process.exit(0); }
+  } else if (mode === "atualizar-dados") {
+    console.log("Atualiza índices de busca em todos os registros e melhora somente os campos de demonstração identificados. Não apaga documentos.");
+    const confirm = await rl.question("Digite ATUALIZAR para continuar: ");
+    if (confirm !== "ATUALIZAR") { console.log("Operação cancelada."); process.exit(0); }
+  } else if (mode === "corrigir-nomes") {
+    const confirm = await rl.question("Digite CORRIGIR para atualizar os nomes fictícios: ");
+    if (confirm !== "CORRIGIR") { console.log("Operação cancelada."); process.exit(0); }
+  } else {
+    console.log("ATENÇÃO: serão apagados somente documentos com IDs demo_ definidos neste script.");
+    const confirm = await rl.question("Digite EXCLUIR para continuar: ");
+    if (confirm !== "EXCLUIR") { console.log("Operação cancelada."); process.exit(0); }
+  }
+  const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
+  const profile = (await getDoc(doc(db, "users", credential.user.uid))).data();
+  if (!profile || profile.perfil !== "admin" || profile.ativo !== true || profile.aprovado !== true) throw new Error("Conta sem perfil administrador ativo e aprovado.");
+  await (mode === "seed" ? seed(credential.user.uid) : mode === "corrigir-nomes" ? corrigirNomes() : mode === "atualizar-dados" ? atualizarDados() : cleanup());
+} catch (error) {
+  console.error("Falha na operação:", error.code || "", error.message || error);
+  process.exitCode = 1;
+} finally {
+  await signOut(auth).catch(() => {});
+  rl.close();
+}
+));
+        const demo = Boolean(match && (d.origemTeste === true || (name === "moradores" && /^TESTE-\d+$/.test(d.documentoLimpo || ""))));
+        const i = match ? Number(match[1]) : 0;
+        let nome = String(d[field] || "");
+        if (demo) {
+          const clean = nome.replace(stamp, "").trim();
+          if (clean && clean !== nome) { patch[field] = clean; nome = clean; }
+          if (d.origemTeste !== true) patch.origemTeste = true;
+          if (name === "moradores") {
+            if (/^TESTE-\d+$/.test(d.documentoLimpo || "") && /^TESTE-\d+$/.test(d.cpfOuCns || "")) {
+              const cpf = cpfDemonstracao(i);
+              patch.cpfOuCns = cpf; patch.documentoLimpo = cpf;
+            }
+            if (/^Endereço fictício \d+$/i.test(d.endereco || "")) patch.endereco = streets[(i - 1) % streets.length];
+            if (typeof d.medicamentos === "string" && /\(registro fictício\)/i.test(d.medicamentos)) patch.medicamentos = d.medicamentos.replace(/\s*\(registro fictício\)/gi, "");
+            if (d.vacinas === "REGISTRO FICTÍCIO — calendário vacinal demonstrativo") patch.vacinas = "Situação vacinal a verificar";
+            if (d.tipoDeficiencia === "Informação fictícia para teste") patch.tipoDeficiencia = d.deficiencia ? "Não especificada" : "";
+            if (d.observacoes === "DADO FICTÍCIO — não utilizar para atendimento real.") patch.observacoes = "Acompanhamento pela equipe de saúde.";
+          } else if (name === "visitas") {
+            visitMap.set(i, { id: item.id, moradorId: d.moradorId, status: d.status });
+          } else if (name === "atendimentos") {
+            if (["Registro demonstrativo para teste do sistema.","Dados simulados, sem validade clínica.","Atendimento fictício para validação de relatórios."].includes(d.observacoes)) patch.observacoes = notes[(i - 1) % notes.length];
+            if (d.encaminhamento === "Encaminhamento demonstrativo para unidade de saúde") patch.encaminhamento = "Encaminhamento para unidade de saúde";
+            if (d.sinaisVitais === "PA simulada 120x80; dados sem validade clínica") patch.sinaisVitais = "PA: 120/80 mmHg";
+            const visita = visitMap.get(i);
+            if (!d.visitaId && visita?.status === "realizada" && visita.moradorId === d.moradorId) patch.visitaId = visita.id;
+          }
+        }
+        const index = normalizarNome(nome);
+        if (d[indexField] !== index) patch[indexField] = index;
+        if (Object.keys(patch).length) { batch.update(item.ref,patch); changed++; }
+      }
+      if (changed) await batch.commit();
+      total += changed; scanned += snap.size;
+      cursor = snap.docs[snap.docs.length - 1];
+      console.log(name + ": " + scanned + " lidos; " + total + " atualizados.");
+      if (snap.size < BATCH_SIZE) break;
+    }
+  }
+  console.log("Atualização concluída. Os registros demonstrativos continuam identificados; nenhum documento foi excluído.");
 }
 
 async function cleanup() {
