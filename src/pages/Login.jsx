@@ -1,102 +1,33 @@
-import React, { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import {
-  GoogleAuthProvider,
-  signInWithEmailAndPassword,
-  signInWithPopup,
-} from "firebase/auth";
-import { doc, getDoc, serverTimestamp, setDoc } from "firebase/firestore";
-import { auth, db } from "../firebase";
-import { HeartPulse } from "lucide-react";
+import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { signInWithEmailAndPassword, sendPasswordResetEmail } from 'firebase/auth';
+import { Eye, EyeOff, LogIn, Mail } from 'lucide-react';
+import { auth } from '../firebase';
+import AuthLayout from '../components/AuthLayout';
+import { Feedback } from '../components/UI';
 export default function Login() {
-  const nav = useNavigate();
-  const [form, setForm] = useState({ email: "", senha: "" });
-  const [erro, setErro] = useState("");
-  const [loading, setLoading] = useState(false);
-  function up(e) {
-    setForm({ ...form, [e.target.name]: e.target.value });
+  const [email,setEmail] = useState(''), [senha,setSenha] = useState(''), [show,setShow] = useState(false), [busy,setBusy] = useState(''), [error,setError] = useState(''), [success,setSuccess] = useState('');
+  async function run(mode,fn) {
+    if (busy) return;
+    setBusy(mode); setError(''); setSuccess('');
+    try { await fn(); }
+    catch (e) { setError(e.code === 'auth/too-many-requests' ? 'Muitas tentativas. Aguarde e tente novamente.' : mode === 'reset' ? 'Não foi possível processar a solicitação. Confira o e-mail e sua conexão.' : 'Não foi possível acessar. Confira suas credenciais e tente novamente.'); }
+    finally { setBusy(''); }
   }
-  async function perfilGoogle(u) {
-    const r = doc(db, "users", u.uid);
-    const s = await getDoc(r);
-    if (!s.exists())
-      await setDoc(r, {
-        nome: u.displayName || "Usuário Google",
-        email: u.email,
-        perfil: "agente",
-        unidade: "",
-        ativo: true,
-        aprovado: false,
-        criadoEm: serverTimestamp(),
-      });
+  function reset() {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError('Informe um endereço de e-mail válido.'); setSuccess(''); return; }
+    run('reset', async () => {
+      auth.languageCode = 'pt-BR';
+      try { await sendPasswordResetEmail(auth,email.trim()); }
+      catch(e) { if(e.code !== 'auth/user-not-found') throw e; }
+      setSuccess('Caso exista uma conta associada ao e-mail informado, você receberá as instruções para redefinir sua senha. Verifique a caixa de entrada e a pasta de spam.');
+    });
   }
-  async function login(e) {
-    e.preventDefault();
-    setErro("");
-    setLoading(true);
-    try {
-      await signInWithEmailAndPassword(auth, form.email, form.senha);
-      nav("/");
-    } catch (err) {
-      console.error(err);
-      setErro("Não foi possível entrar.");
-    } finally {
-      setLoading(false);
-    }
-  }
-  async function google() {
-    setLoading(true);
-    try {
-      const res = await signInWithPopup(auth, new GoogleAuthProvider());
-      await perfilGoogle(res.user);
-      nav("/");
-    } catch (e) {
-      setErro("Não foi possível entrar com Google.");
-    } finally {
-      setLoading(false);
-    }
-  }
-  return (
-    <section className="auth-page">
-      <div className="auth-card">
-        <div className="auth-logo">
-          <HeartPulse size={38} />
-        </div>
-        <h1>Entrar no Sistema</h1>
-        <p>Controle moradores, visitas e atendimentos da comunidade.</p>
-        <form onSubmit={login} className="form">
-          <label>
-            E-mail
-            <input
-              type="email"
-              name="email"
-              value={form.email}
-              onChange={up}
-              required
-            />
-          </label>
-          <label>
-            Senha
-            <input
-              type="password"
-              name="senha"
-              value={form.senha}
-              onChange={up}
-              required
-            />
-          </label>
-          {erro && <div className="error-box">{erro}</div>}
-          <button className="primary-btn" disabled={loading}>
-            {loading ? "Entrando..." : "Entrar"}
-          </button>
-          <button type="button" className="google-btn" onClick={google}>
-            Entrar com Google
-          </button>
-        </form>
-        <p className="auth-footer">
-          Ainda não tem conta? <Link to="/cadastro">Criar cadastro</Link>
-        </p>
-      </div>
-    </section>
-  );
+  return <AuthLayout title="Acesso ao sistema" description="Utilize seu e-mail e sua senha para acessar a plataforma de gestão em saúde."><form className="form" onSubmit={e => { e.preventDefault(); run('login',()=>signInWithEmailAndPassword(auth,email.trim(),senha)); }}>
+    <label>E-mail<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required autoComplete="username" placeholder="nome@exemplo.com" disabled={!!busy}/></label>
+    <label>Senha<div className="password-wrap"><input type={show?'text':'password'} value={senha} onChange={e=>setSenha(e.target.value)} required autoComplete="current-password" disabled={!!busy}/><button type="button" className="icon-btn" aria-label={show?'Ocultar senha':'Mostrar senha'} onClick={()=>setShow(v=>!v)}>{show?<EyeOff size={19}/>:<Eye size={19}/>}</button></div></label>
+    <Feedback error={error} success={success}/>
+    <button className="primary-btn" disabled={!!busy}><LogIn size={18}/>{busy==='login'?'Acessando...':'Entrar'}</button>
+    <button type="button" className="secondary-btn" disabled={!!busy} onClick={reset}><Mail size={18}/>{busy==='reset'?'Processando...':'Esqueci minha senha'}</button>
+    </form><p className="auth-footer">Ainda não possui acesso? <Link to="/cadastro">Solicitar cadastro</Link></p></AuthLayout>;
 }

@@ -1,166 +1,31 @@
-import React, { useEffect, useState } from "react";
-import {
-  addDoc,
-  collection,
-  getDocs,
-  orderBy,
-  query,
-  serverTimestamp,
-} from "firebase/firestore";
-import { db } from "../firebase";
-import { registrarAuditoria } from "../services/auditoria";
+import React, { useMemo, useState } from 'react';
+import { collection, addDoc, orderBy, serverTimestamp, startAt, endAt } from 'firebase/firestore';
+import { db } from '../firebase';
+import { registrarAuditoria } from '../services/auditoria';
+import usePaged from '../hooks/usePaged';
+import { Heading, Feedback, Empty, Workspace, Pager, DemoMark, SearchBox, ResidentPicker, dateLabel } from '../components/UI';
+const initial = () => ({ moradorId: '', moradorNome: '', tipo: 'Visita domiciliar', data: '', observacoes: '', encaminhamento: '', sinaisVitais: '' });
 export default function Atendimentos({ user }) {
-  const [moradores, setMoradores] = useState([]);
-  const [atendimentos, setAtendimentos] = useState([]);
-  const [form, setForm] = useState({
-    moradorId: "",
-    moradorNome: "",
-    tipo: "Visita domiciliar",
-    data: "",
-    observacoes: "",
-    encaminhamento: "",
-    sinaisVitais: "",
-  });
-  function up(e) {
-    const { name, value } = e.target;
-    if (name === "moradorId") {
-      const m = moradores.find((x) => x.id === value);
-      setForm({ ...form, moradorId: value, moradorNome: m?.nome || "" });
-      return;
+    const [form, setForm] = useState(initial), [tab, setTab] = useState('list'), [term, setTerm] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState(''), [success, setSuccess] = useState('');
+    const constraints = useMemo(() => term ? [orderBy('moradorNome'), startAt(term), endAt(term + '\uf8ff')] : [orderBy('criadoEm', 'desc')], [term]);
+    const data = usePaged('atendimentos', constraints);
+    const up = e => setForm(f => ({ ...f, [e.target.name]: e.target.value }));
+    async function salvar(e) { e.preventDefault(); if (!form.moradorId || busy)
+        return; setBusy(true); setError(''); setSuccess(''); try {
+        const ref = await addDoc(collection(db, 'atendimentos'), { ...form, criadoPor: user.uid, criadoEm: serverTimestamp() });
+        await registrarAuditoria({ user, acao: 'REGISTROU_ATENDIMENTO', entidade: 'atendimentos', entidadeId: ref.id, detalhes: { moradorNome: form.moradorNome, tipo: form.tipo } });
+        setForm(initial());
+        setSuccess('Atendimento registrado com sucesso.');
+        setTab('list');
+        data.refresh();
     }
-    setForm({ ...form, [name]: value });
-  }
-  async function load() {
-    const m = await getDocs(
-      query(collection(db, "moradores"), orderBy("nome")),
-    );
-    setMoradores(m.docs.map((d) => ({ id: d.id, ...d.data() })));
-    const a = await getDocs(
-      query(collection(db, "atendimentos"), orderBy("criadoEm", "desc")),
-    );
-    setAtendimentos(a.docs.map((d) => ({ id: d.id, ...d.data() })));
-  }
-  async function salvar(e) {
-    e.preventDefault();
-    const ref = await addDoc(collection(db, "atendimentos"), {
-      ...form,
-      criadoPor: user.uid,
-      criadoEm: serverTimestamp(),
-    });
-    await registrarAuditoria({
-      user,
-      acao: "REGISTROU_ATENDIMENTO",
-      entidade: "atendimentos",
-      entidadeId: ref.id,
-      detalhes: { moradorNome: form.moradorNome, tipo: form.tipo },
-    });
-    setForm({
-      moradorId: "",
-      moradorNome: "",
-      tipo: "Visita domiciliar",
-      data: "",
-      observacoes: "",
-      encaminhamento: "",
-      sinaisVitais: "",
-    });
-    load();
-  }
-  useEffect(() => {
-    load();
-  }, []);
-  return (
-    <div className="page two-columns">
-      <section className="content-card">
-        <h1>Registro de Atendimentos</h1>
-        <p className="muted">
-          Registre triagens, sinais vitais, orientações e encaminhamentos.
-        </p>
-        <form onSubmit={salvar} className="form">
-          <label>
-            Morador
-            <select
-              name="moradorId"
-              value={form.moradorId}
-              onChange={up}
-              required
-            >
-              <option value="">Selecione</option>
-              {moradores.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.nome}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Tipo
-            <select name="tipo" value={form.tipo} onChange={up}>
-              <option>Visita domiciliar</option>
-              <option>Orientação de saúde</option>
-              <option>Triagem</option>
-              <option>Acompanhamento</option>
-              <option>Encaminhamento</option>
-              <option>Vacinação</option>
-            </select>
-          </label>
-          <label>
-            Data
-            <input
-              type="date"
-              name="data"
-              value={form.data}
-              onChange={up}
-              required
-            />
-          </label>
-          <label>
-            Sinais vitais
-            <input
-              name="sinaisVitais"
-              value={form.sinaisVitais}
-              onChange={up}
-              placeholder="PA 120x80, glicemia 98"
-            />
-          </label>
-          <label>
-            Observações
-            <textarea
-              name="observacoes"
-              value={form.observacoes}
-              onChange={up}
-              required
-            />
-          </label>
-          <label>
-            Encaminhamento
-            <input
-              name="encaminhamento"
-              value={form.encaminhamento}
-              onChange={up}
-            />
-          </label>
-          <button className="primary-btn">Salvar atendimento</button>
-        </form>
-      </section>
-      <section className="content-card">
-        <h2>Histórico</h2>
-        {atendimentos.length === 0 ? (
-          <p className="muted">Nenhum atendimento.</p>
-        ) : (
-          <div className="list">
-            {atendimentos.map((a) => (
-              <div className="list-item" key={a.id}>
-                <strong>{a.moradorNome}</strong>
-                <span>
-                  {a.tipo} — {a.data}
-                </span>
-                <small>{a.sinaisVitais}</small>
-                <small>{a.observacoes}</small>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-    </div>
-  );
+    catch (e) {
+        setError('Não foi possível salvar: ' + (e.code || e.message));
+    }
+    finally {
+        setBusy(false);
+    } }
+    const register = <><h2>Novo atendimento</h2><p className="muted">Triagens, orientações e encaminhamentos.</p><form className="form" onSubmit={salvar}><ResidentPicker value={form.moradorId} name={form.moradorNome} onSelect={m => setForm(f => ({ ...f, moradorId: m?.id || '', moradorNome: m?.nome || '' }))}/><label>Tipo<select name="tipo" value={form.tipo} onChange={up}>{['Visita domiciliar', 'Orientação de saúde', 'Triagem', 'Acompanhamento', 'Encaminhamento', 'Vacinação'].map(t => <option key={t}>{t}</option>)}</select></label><label>Data<input type="date" name="data" value={form.data} onChange={up} required/></label><label>Sinais vitais<input name="sinaisVitais" value={form.sinaisVitais} onChange={up} placeholder="Registre os valores observados"/></label><label>Observações<textarea name="observacoes" value={form.observacoes} onChange={up} required/></label><label>Encaminhamento<input name="encaminhamento" value={form.encaminhamento} onChange={up}/></label><button className="primary-btn" disabled={busy}>{busy ? 'Salvando...' : 'Salvar atendimento'}</button></form></>;
+    const list = <><h2>Histórico de atendimentos</h2><SearchBox onSearch={setTerm}/>{!data.loading && !data.items.length && !data.error && <Empty>Nenhum atendimento encontrado.</Empty>}<div className="list">{data.items.map(a => <article className="list-item" key={a.id}><strong>{a.moradorNome}</strong><span>{a.tipo} • {dateLabel(a.data)}</span><small>{a.sinaisVitais}</small><p>{a.observacoes}</p>{a.encaminhamento && <small>Encaminhamento: {a.encaminhamento}</small>}<DemoMark record={a}/></article>)}</div><Pager data={data}/></>;
+    return <div className="page"><Heading title="Atendimentos" description="Registre e consulte o histórico de saúde."><button className="primary-btn" onClick={() => { setTab('form'); window.scrollTo({ top: 0 }); }}>Novo atendimento</button></Heading><Feedback error={error} success={success}/><Workspace tab={tab} setTab={setTab} form={register} list={list} formTitle="Registrar" listTitle="Histórico"/></div>;
 }

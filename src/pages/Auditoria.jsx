@@ -1,44 +1,5 @@
-import React, { useEffect, useState } from "react";
-import { collection, getDocs, limit, orderBy, query } from "firebase/firestore";
-import { db } from "../firebase";
-export default function Auditoria() {
-  const [logs, setLogs] = useState([]);
-  useEffect(() => {
-    async function load() {
-      const s = await getDocs(
-        query(
-          collection(db, "auditoria"),
-          orderBy("criadoEm", "desc"),
-          limit(100),
-        ),
-      );
-      setLogs(s.docs.map((d) => ({ id: d.id, ...d.data() })));
-    }
-    load();
-  }, []);
-  return (
-    <div className="page">
-      <section className="content-card">
-        <h1>Auditoria</h1>
-        <div className="list">
-          {logs.length === 0 ? (
-            <p className="muted">Nenhum log.</p>
-          ) : (
-            logs.map((l) => (
-              <div className="list-item" key={l.id}>
-                <strong>{l.acao}</strong>
-                <span>
-                  {l.entidade} {l.entidadeId || ""}
-                </span>
-                <small>
-                  {l.usuarioNome} — {l.usuarioEmail}
-                </small>
-                <small>{JSON.stringify(l.detalhes || {})}</small>
-              </div>
-            ))
-          )}
-        </div>
-      </section>
-    </div>
-  );
-}
+import React, { useMemo } from 'react';
+import { orderBy } from 'firebase/firestore';
+import usePaged from '../hooks/usePaged';
+import { Heading, Empty, Pager, dateLabel } from '../components/UI';
+export default function Auditoria() { const constraints = useMemo(() => [orderBy('criadoEm', 'desc')], []); const data = usePaged('auditoria', constraints, 25); return <div className="page"><Heading title="Auditoria" description="Consulte o histórico de operações registradas no sistema."/><section className="content-card"><h2>Atividades registradas</h2>{!data.loading && !data.items.length && !data.error && <Empty>Nenhum registro de auditoria.</Empty>}<div className="list">{data.items.map(l => <article className="list-item" key={l.id}><strong>{String(l.acao || 'Operação').replaceAll('_', ' ')}</strong><small>{dateLabel(l.criadoEm)}</small><span>{l.usuarioNome || 'Usuário'} — {l.usuarioEmail}</span><small>Entidade: {l.entidade} {l.entidadeId || ''}</small><details><summary>Detalhes da operação</summary><pre className="log-details">{JSON.stringify(l.detalhes || {}, null, 2)}</pre></details></article>)}</div><Pager data={data}/></section></div>; }

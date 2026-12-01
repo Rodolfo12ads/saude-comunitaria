@@ -1,56 +1,98 @@
-import React, { useEffect, useState } from "react"; import { addDoc, collection, deleteDoc, doc, getDocs, orderBy, query, serverTimestamp } from "firebase/firestore"; import { db } from "../firebase"; import { MapPin, Trash2, Camera, Syringe, Pill, History } from "lucide-react"; import { arquivoParaBase64, calcularIdade, formatarCep, formatarDocumento, limparNumeros, validarCNS, validarCPF } from "../utils/validators"; import { registrarAuditoria } from "../services/auditoria";
-export default function Moradores({ user }) {
-    const [moradores, setMoradores] = useState([]); const [atendimentos, setAtendimentos] = useState([]); const [visitas, setVisitas] = useState([]); const [loading, setLoading] = useState(true); const [buscandoCep, setBuscandoCep] = useState(false); const [erroCep, setErroCep] = useState(""); const [erroDocumento, setErroDocumento] = useState(""); const [documentoValido, setDocumentoValido] = useState(false); const [aberto, setAberto] = useState(null); const init = { nome: "", cpfOuCns: "", nascimento: "", telefone: "", cep: "", endereco: "", bairro: "", cidade: "", uf: "", numero: "", complemento: "", condicoes: "", medicamentos: "", vacinas: "", gestante: false, acamado: false, deficiencia: false, tipoDeficiencia: "", observacoes: "", risco: "baixo", fotoMorador: "" }; const [form, setForm] = useState(init);
-    function validaDoc(v) { const d = limparNumeros(v); setDocumentoValido(false); if (!d || d.length < 11) { setErroDocumento(""); return } if (d.length === 11) { validarCPF(d) ? (setErroDocumento(""), setDocumentoValido(true)) : setErroDocumento("CPF inválido."); return } if (d.length > 11 && d.length < 15) { setErroDocumento(""); return } if (d.length === 15) { validarCNS(d) ? (setErroDocumento(""), setDocumentoValido(true)) : setErroDocumento("CNS inválido."); return } setErroDocumento("Informe CPF com 11 dígitos ou CNS com 15 dígitos.") }
-    async function buscarCep(v) { const cep = limparNumeros(v); if (cep.length !== 8) return; try { setBuscandoCep(true); setErroCep(""); const r = await fetch(`https://viacep.com.br/ws/${cep}/json/`); const d = await r.json(); if (d.erro) { setErroCep("CEP não encontrado."); return } setForm(f => ({ ...f, cep: formatarCep(cep), endereco: d.logradouro || "", bairro: d.bairro || "", cidade: d.localidade || "", uf: d.uf || "" })) } catch (e) { setErroCep("Não foi possível buscar o CEP.") } finally { setBuscandoCep(false) } }
-    async function up(e) {
-  const { name, value, type, checked, files } = e.target;
-
-  if (name === "fotoMorador") {
-    const foto = await arquivoParaBase64(files?.[0]);
-
-    setForm((f) => ({
-      ...f,
-      fotoMorador: foto,
-    }));
-
-    return;
-  }
-
-  if (name === "cpfOuCns") {
-    const documento = formatarDocumento(value);
-
-    setForm((f) => ({
-      ...f,
-      cpfOuCns: documento,
-    }));
-
-    validaDoc(documento);
-    return;
-  }
-
-  if (name === "cep") {
-    const cepFormatado = formatarCep(value);
-
-    setForm((f) => ({
-      ...f,
-      cep: cepFormatado,
-    }));
-
-    if (limparNumeros(value).length === 8) {
-      buscarCep(value);
+import { preparePhoto } from '../components/photo';
+import React, { useState, useMemo, useEffect } from 'react';
+import { addDoc, collection, deleteDoc, doc, getDocs, orderBy, query, where, limit, startAt, endAt, serverTimestamp } from 'firebase/firestore';
+import { MapPin, Trash2, UserRound, History } from 'lucide-react';
+import { db } from '../firebase';
+import { calcularIdade, formatarCep, formatarDocumento, limparNumeros, validarCNS, validarCPF } from '../utils/validators';
+import { registrarAuditoria } from '../services/auditoria';
+import usePaged from '../hooks/usePaged';
+import { Heading, Feedback, Empty, Workspace, Pager, DemoMark, SearchBox, dateLabel } from '../components/UI';
+const initial = () => ({ nome: '', cpfOuCns: '', nascimento: '', telefone: '', cep: '', endereco: '', bairro: '', cidade: '', uf: '', numero: '', complemento: '', condicoes: '', medicamentos: '', vacinas: '', gestante: false, acamado: false, deficiencia: false, tipoDeficiencia: '', observacoes: '', risco: 'baixo', fotoMorador: '' });
+function Historico({ morador }) { const constraints = useMemo(() => [where('moradorId', '==', morador.id)], [morador.id]); const a = usePaged('atendimentos', constraints, 10), v = usePaged('visitas', constraints, 10); return <div className="history-box"><strong>Medicamentos</strong><p>{morador.medicamentos || 'Não informado'}</p><strong>Vacinação</strong><p>{morador.vacinas || 'Não informado'}</p><strong>Atendimentos</strong>{!a.loading && !a.items.length && !a.error && <p>Nenhum atendimento.</p>}{a.items.map(x => <p key={x.id}>{dateLabel(x.data)} — {x.tipo}: {x.observacoes}</p>)}<Pager data={a}/><strong>Visitas</strong>{!v.loading && !v.items.length && !v.error && <p>Nenhuma visita.</p>}{v.items.map(x => <p key={x.id}>{dateLabel(x.dataHora)} — {x.status}: {x.motivo}</p>)}<Pager data={v}/></div>; }
+export default function Moradores({ user, perfil }) {
+    const [form, setForm] = useState(initial), [tab, setTab] = useState('list'), [term, setTerm] = useState(''), [busy, setBusy] = useState(false), [photoBusy, setPhotoBusy] = useState(false), [error, setError] = useState(''), [success, setSuccess] = useState(''), [cepError, setCepError] = useState(''), [cepBusy, setCepBusy] = useState(false), [open, setOpen] = useState(null), [reset, setReset] = useState(0);
+    const constraints = useMemo(() => { const digits = limparNumeros(term); return /^\d[\d.\s-]*$/.test(term) && [11, 15].includes(digits.length) ? [where('documentoLimpo', '==', digits)] : term ? [orderBy('nome'), startAt(term), endAt(term + '\uf8ff')] : [orderBy('nome')]; }, [term]);
+    const data = usePaged('moradores', constraints);
+    const digits = limparNumeros(form.cpfOuCns);
+    const valid = digits.length === 11 ? validarCPF(digits) : digits.length === 15 ? validarCNS(digits) : false;
+    useEffect(() => { const cep = limparNumeros(form.cep); setCepError(''); if (cep.length !== 8) {
+        setCepBusy(false);
+        return;
+    } let live = true; const controller = new AbortController(); setCepBusy(true); const timer = setTimeout(async () => { try {
+        const r = await fetch(`https://viacep.com.br/ws/${cep}/json/`, { signal: controller.signal });
+        if (!r.ok)
+            throw new Error();
+        const d = await r.json();
+        if (!live)
+            return;
+        if (d.erro) {
+            setCepError('CEP não encontrado.');
+            return;
+        }
+        setForm(f => limparNumeros(f.cep) === cep ? { ...f, endereco: d.logradouro || '', bairro: d.bairro || '', cidade: d.localidade || '', uf: d.uf || '' } : f);
     }
-
-    return;
-  }
-
-  setForm((f) => ({
-    ...f,
-    [name]: type === "checkbox" ? checked : value,
-  }));
-}
-    async function load() { try { setLoading(true); const m = await getDocs(query(collection(db, "moradores"), orderBy("criadoEm", "desc"))); const a = await getDocs(query(collection(db, "atendimentos"), orderBy("criadoEm", "desc"))); const v = await getDocs(query(collection(db, "visitas"), orderBy("criadoEm", "desc"))); setMoradores(m.docs.map(d => ({ id: d.id, ...d.data() }))); setAtendimentos(a.docs.map(d => ({ id: d.id, ...d.data() }))); setVisitas(v.docs.map(d => ({ id: d.id, ...d.data() }))) } finally { setLoading(false) } }
-    async function salvar(e) { e.preventDefault(); try { if (!user?.uid) { alert("Usuário não autenticado."); return } const documento = limparNumeros(form.cpfOuCns); if (!documento) { setErroDocumento("Informe CPF ou CNS."); return } if (documento.length === 11 && !validarCPF(documento)) { setErroDocumento("CPF inválido."); return } if (documento.length === 15 && !validarCNS(documento)) { setErroDocumento("CNS inválido."); return } if (documento.length !== 11 && documento.length !== 15) { setErroDocumento("Informe CPF com 11 dígitos ou CNS com 15 dígitos."); return } if (moradores.some(m => limparNumeros(m.cpfOuCns || "") === documento)) { setErroDocumento("Já existe um morador com este CPF ou CNS."); return } const ref = await addDoc(collection(db, "moradores"), { ...form, documentoLimpo: documento, idade: calcularIdade(form.nascimento), criadoPor: user.uid, criadoEm: serverTimestamp(), atualizadoEm: serverTimestamp() }); await registrarAuditoria({ user, acao: "CADASTROU_MORADOR", entidade: "moradores", entidadeId: ref.id, detalhes: { nome: form.nome, documento } }); alert("Morador cadastrado com sucesso!"); setForm(init); setErroDocumento(""); setDocumentoValido(false); setErroCep(""); load() } catch (error) { console.error(error); alert(`Erro: ${error.code || error.message}`) } }
-    async function remover(id, nome) { if (!confirm("Deseja remover este morador?")) return; await deleteDoc(doc(db, "moradores", id)); await registrarAuditoria({ user, acao: "REMOVEU_MORADOR", entidade: "moradores", entidadeId: id, detalhes: { nome } }); load() } function hist(id) { return { atendimentos: atendimentos.filter(a => a.moradorId === id), visitas: visitas.filter(v => v.moradorId === id) } } useEffect(() => { load() }, []);
-    return <div className="page two-columns"><section className="content-card"><h1>Cadastro de Moradores</h1><p className="muted">Cadastro completo com foto, documentos, vacinação, condições e histórico.</p><form onSubmit={salvar} className="form grid-form"><label className="full">Foto do morador<input type="file" name="fotoMorador" accept="image/*" onChange={up} />{form.fotoMorador && <img src={form.fotoMorador} className="preview-img" />}</label><label>Nome completo<input name="nome" value={form.nome} onChange={up} required /></label><label>CPF ou CNS<input name="cpfOuCns" value={form.cpfOuCns} onChange={up} maxLength="18" className={erroDocumento ? "input-error" : ""} required />{erroDocumento && <small className="error-text">❌ {erroDocumento}</small>}{!erroDocumento && documentoValido && <small className="success-text">✅ Documento válido</small>}</label><label>Nascimento<input type="date" name="nascimento" value={form.nascimento} onChange={up} /></label><label>Telefone<input name="telefone" value={form.telefone} onChange={up} /></label><label>CEP<input name="cep" value={form.cep} onChange={up} maxLength="9" />{buscandoCep && <small className="muted">Buscando...</small>}{erroCep && <small className="error-text">{erroCep}</small>}</label><label>Número<input name="numero" value={form.numero} onChange={up} /></label><label className="full">Rua<input name="endereco" value={form.endereco} onChange={up} /></label><label>Bairro<input name="bairro" value={form.bairro} onChange={up} /></label><label>Cidade<input name="cidade" value={form.cidade} onChange={up} /></label><label>UF<input name="uf" value={form.uf} onChange={up} maxLength="2" /></label><label>Complemento<input name="complemento" value={form.complemento} onChange={up} /></label><label>Condições<input name="condicoes" value={form.condicoes} onChange={up} placeholder="hipertensão, diabetes" /></label><label>Medicamentos<input name="medicamentos" value={form.medicamentos} onChange={up} /></label><label className="full">Vacinação<textarea name="vacinas" value={form.vacinas} onChange={up} /></label><div className="check-group full"><label><input type="checkbox" name="gestante" checked={form.gestante} onChange={up} /> Gestante</label><label><input type="checkbox" name="acamado" checked={form.acamado} onChange={up} /> Acamado</label><label><input type="checkbox" name="deficiencia" checked={form.deficiencia} onChange={up} /> Deficiência</label></div>{form.deficiencia && <label className="full">Tipo deficiência<input name="tipoDeficiencia" value={form.tipoDeficiencia} onChange={up} /></label>}<label>Risco<select name="risco" value={form.risco} onChange={up}><option value="baixo">Baixo</option><option value="medio">Médio</option><option value="alto">Alto</option></select></label><label className="full">Observações<textarea name="observacoes" value={form.observacoes} onChange={up} /></label><button className="primary-btn full">Salvar morador</button></form></section><section className="content-card"><h2>Moradores cadastrados</h2>{loading ? <p className="muted">Carregando...</p> : moradores.length === 0 ? <p className="muted">Nenhum morador.</p> : <div className="list">{moradores.map(m => { const h = hist(m.id); return <div className="list-item resident" key={m.id}><div><div className="resident-header">{m.fotoMorador ? <img src={m.fotoMorador} className="avatar" /> : <div className="avatar empty"><Camera size={18} /></div>}<div><strong>{m.nome}</strong><small>CPF/CNS: {m.cpfOuCns}</small></div></div><span><MapPin size={14} />{m.endereco ? `${m.endereco}${m.numero ? `, ${m.numero}` : ""}${m.bairro ? ` - ${m.bairro}` : ""}${m.cidade ? `, ${m.cidade}` : ""}${m.uf ? `/${m.uf}` : ""}` : "Endereço não informado"}</span><div className="chips"><span>Risco: {m.risco}</span>{calcularIdade(m.nascimento) !== null && <span>{calcularIdade(m.nascimento)} anos</span>}{m.gestante && <span>Gestante</span>}{m.acamado && <span>Acamado</span>}{m.deficiencia && <span>Deficiência</span>}</div><div className="row-actions"><button type="button" onClick={() => setAberto(aberto === m.id ? null : m.id)}><History size={15} /> Histórico</button></div>{aberto === m.id && <div className="history-box"><strong><Pill size={15} /> Medicamentos</strong><p>{m.medicamentos || "Não informado."}</p><strong><Syringe size={15} /> Vacinação</strong><p>{m.vacinas || "Não informado."}</p><strong>Atendimentos</strong>{h.atendimentos.length === 0 ? <p>Nenhum atendimento.</p> : h.atendimentos.map(a => <p key={a.id}>• {a.data} — {a.tipo}: {a.observacoes}</p>)}<strong>Visitas</strong>{h.visitas.length === 0 ? <p>Nenhuma visita.</p> : h.visitas.map(v => <p key={v.id}>• {v.dataHora} — {v.status}: {v.motivo}</p>)}</div>}</div><button className="icon-btn danger" onClick={() => remover(m.id, m.nome)}><Trash2 size={17} /></button></div> })}</div>}</section></div>
+    catch (e) {
+        if (live && e.name !== 'AbortError')
+            setCepError('Não foi possível consultar o CEP. Preencha manualmente.');
+    }
+    finally {
+        if (live)
+            setCepBusy(false);
+    } }, 350); return () => { live = false; clearTimeout(timer); controller.abort(); }; }, [form.cep]);
+    function up(e) { const { name, value, checked, type } = e.target; setForm(f => ({ ...f, [name]: name === 'cpfOuCns' ? formatarDocumento(value) : name === 'cep' ? formatarCep(value) : type === 'checkbox' ? checked : value })); }
+    async function foto(e) { const file = e.target.files?.[0]; setPhotoBusy(true); setError(''); try {
+        const photo = await preparePhoto(file);
+        setForm(f => ({ ...f, fotoMorador: photo }));
+    }
+    catch (e2) {
+        e.target.value = '';
+        setForm(f => ({ ...f, fotoMorador: '' }));
+        setError(e2.message);
+    }
+    finally {
+        setPhotoBusy(false);
+    } }
+    async function salvar(e) { e.preventDefault(); setError(''); setSuccess(''); if (!valid) {
+        setError('Informe um CPF ou CNS válido.');
+        return;
+    } if (!form.nome.trim()) {
+        setError('Informe o nome do morador.');
+        return;
+    } setBusy(true); try {
+        const dup = await getDocs(query(collection(db, 'moradores'), where('documentoLimpo', '==', digits), limit(1)));
+        if (!dup.empty) {
+            setError('Já existe um morador com este CPF ou CNS.');
+            return;
+        }
+        const r = await addDoc(collection(db, 'moradores'), { ...form, nome: form.nome.trim(), documentoLimpo: digits, idade: calcularIdade(form.nascimento), criadoPor: user.uid, criadoEm: serverTimestamp(), atualizadoEm: serverTimestamp() });
+        await registrarAuditoria({ user, acao: 'CADASTROU_MORADOR', entidade: 'moradores', entidadeId: r.id, detalhes: { nome: form.nome, documento: digits } });
+        setForm(initial());
+        setReset(v => v + 1);
+        setTab('list');
+        setSuccess('Morador cadastrado com sucesso.');
+        data.refresh();
+    }
+    catch (e) {
+        setError('Não foi possível salvar: ' + (e.code || e.message));
+    }
+    finally {
+        setBusy(false);
+    } }
+    async function remover(m) { if (busy || !confirm('Deseja remover este morador? O histórico não será excluído automaticamente.'))
+        return; setBusy(true); setError(''); setSuccess(''); try {
+        await deleteDoc(doc(db, 'moradores', m.id));
+        await registrarAuditoria({ user, acao: 'REMOVEU_MORADOR', entidade: 'moradores', entidadeId: m.id, detalhes: { nome: m.nome } });
+        setSuccess('Morador removido.');
+        data.refresh();
+    }
+    catch (e) {
+        setError('Não foi possível remover: ' + (e.code || e.message));
+    }
+    finally {
+        setBusy(false);
+    } }
+    const field = (name, label, opts = {}) => <label className={opts.full ? 'full' : ''}>{label}<input name={name} value={form[name]} onChange={up} type={opts.type || 'text'} inputMode={opts.inputMode} required={opts.required} maxLength={opts.maxLength} placeholder={opts.placeholder}/></label>;
+    const register = <><h2>Novo morador</h2><form className="form grid-form" onSubmit={salvar}><div className="section-label full">Identificação</div><label className="full">Foto<input key={reset} type="file" accept="image/*" onChange={foto}/>{form.fotoMorador && <img className="preview-img" src={form.fotoMorador} alt="Foto do morador"/>}</label>{field('nome', 'Nome completo', { full: true, required: true })}<label>CPF ou CNS<input name="cpfOuCns" value={form.cpfOuCns} onChange={up} inputMode="numeric" maxLength={18} required/>{digits.length === 11 || digits.length === 15 ? <small className={valid ? 'success-text' : 'error-text'}>{valid ? 'Documento válido' : 'Documento inválido'}</small> : <small className="caption">CPF (11) ou CNS (15 dígitos)</small>}</label>{field('nascimento', 'Nascimento', { type: 'date' })}{field('telefone', 'Telefone', { type: 'tel' })}<div className="section-label full">Endereço</div><label>CEP<input name="cep" value={form.cep} onChange={up} inputMode="numeric" maxLength={9}/>{cepBusy && <small>Buscando CEP...</small>}{cepError && <small className="error-text">{cepError}</small>}</label>{field('numero', 'Número')}{field('endereco', 'Rua', { full: true })}{field('bairro', 'Bairro')}{field('cidade', 'Cidade')}{field('uf', 'UF', { maxLength: 2 })}{field('complemento', 'Complemento')}<div className="section-label full">Informações de saúde</div>{field('condicoes', 'Condições', { full: true, placeholder: 'Hipertensão, diabetes...' })}{field('medicamentos', 'Medicamentos', { full: true })}<label className="full">Vacinação<textarea name="vacinas" value={form.vacinas} onChange={up}/></label><div className="check-group full">{[['gestante', 'Gestante'], ['acamado', 'Acamado'], ['deficiencia', 'Deficiência']].map(([key, label]) => <label key={key}><input type="checkbox" name={key} checked={form[key]} onChange={up}/>{label}</label>)}</div>{form.deficiencia && field('tipoDeficiencia', 'Tipo de deficiência', { full: true })}<label className="full">Risco<select name="risco" value={form.risco} onChange={up}><option value="baixo">Baixo</option><option value="medio">Médio</option><option value="alto">Alto</option></select></label><label className="full">Observações<textarea name="observacoes" value={form.observacoes} onChange={up}/></label><button className="primary-btn full" disabled={busy || photoBusy || cepBusy}>{busy ? 'Salvando...' : 'Salvar morador'}</button></form></>;
+    const list = <><h2>Moradores cadastrados</h2><SearchBox label="Nome (início exato) ou CPF/CNS" onSearch={t => { setOpen(null); setTerm(t); }}/>{!data.loading && !data.items.length && !data.error && <Empty>Nenhum morador encontrado.</Empty>}<div className="list">{data.items.map(m => <article className="list-item resident" key={m.id}><div><div className="resident-header">{m.fotoMorador ? <img className="avatar" alt="" loading="lazy" src={m.fotoMorador}/> : <span className="avatar empty"><UserRound size={22}/></span>}<div><strong>{m.nome}</strong><small>CPF/CNS: {m.cpfOuCns || 'Não informado'}</small></div></div><p className="caption"><MapPin size={14}/> {[m.endereco, m.numero, m.bairro, m.cidade, m.uf].filter(Boolean).join(', ') || 'Endereço não informado'}</p><div className="chips"><span className={`status ${m.risco}`}>Risco: {m.risco || 'Não informado'}</span>{calcularIdade(m.nascimento) !== null && <span>{calcularIdade(m.nascimento)} anos</span>}{m.gestante && <span>Gestante</span>}{m.acamado && <span>Acamado</span>}{m.deficiencia && <span>Deficiência</span>}<DemoMark record={m}/></div><div className="row-actions"><button type="button" onClick={() => setOpen(v => v === m.id ? null : m.id)}><History size={16}/> {open === m.id ? 'Fechar histórico' : 'Histórico'}</button></div>{open === m.id && <Historico morador={m}/>}</div>{perfil?.perfil === 'admin' && <button type="button" className="icon-btn danger" disabled={busy} onClick={() => remover(m)} aria-label={`Remover ${m.nome}`}><Trash2 size={18}/></button>}</article>)}</div><Pager data={data}/></>;
+    return <div className="page"><Heading title="Moradores" description="Cadastro, condições de saúde e histórico individual."><button className="primary-btn" onClick={() => { setTab('form'); window.scrollTo({ top: 0 }); }}>Novo morador</button></Heading><Feedback error={error} success={success}/><Workspace tab={tab} setTab={setTab} form={register} list={list}/></div>;
 }

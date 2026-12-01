@@ -1,34 +1,79 @@
-import React,{useEffect,useState}from"react";import{addDoc,collection,doc,getDocs,orderBy,query,serverTimestamp,updateDoc}from"firebase/firestore";import{db}from"../firebase";import{arquivoParaBase64,dataHoraLocalISO}from"../utils/validators";import{registrarAuditoria}from"../services/auditoria";import SignaturePad from"../components/SignaturePad";
-export default function Visitas({user}){const[moradores,setMoradores]=useState([]);const[visitas,setVisitas]=useState([]);const[gpsStatus,setGpsStatus]=useState("");const init={moradorId:"",moradorNome:"",dataHora:dataHoraLocalISO(),motivo:"",status:"pendente",latitude:"",longitude:"",fotoVisita:"",assinatura:""};const[form,setForm]=useState(init);
-async function up(e) {
-  const { name, value, files } = e.target;
-
-  if (name === "fotoVisita") {
-    const foto = await arquivoParaBase64(files?.[0]);
-
-    setForm((f) => ({
-      ...f,
-      fotoVisita: foto,
-    }));
-
-    return;
-  }
-
-  if (name === "moradorId") {
-    const morador = moradores.find((m) => m.id === value);
-
-    setForm((f) => ({
-      ...f,
-      moradorId: value,
-      moradorNome: morador?.nome || "",
-    }));
-
-    return;
-  }
-
-  setForm((f) => ({
-    ...f,
-    [name]: value,
-  }));
+import { preparePhoto } from '../components/photo';
+import React, { useMemo, useState } from 'react';
+import { collection, addDoc, doc, updateDoc, query, orderBy, serverTimestamp, startAt, endAt } from 'firebase/firestore';
+import { Capacitor } from '@capacitor/core';
+import { Geolocation } from '@capacitor/geolocation';
+import { MapPin } from 'lucide-react';
+import { db } from '../firebase';
+import { dataHoraLocalISO } from '../utils/validators';
+import { registrarAuditoria } from '../services/auditoria';
+import usePaged from '../hooks/usePaged';
+import SignaturePad from '../components/SignaturePad';
+import { Heading, Feedback, Empty, Workspace, Pager, DemoMark, SearchBox, ResidentPicker, dateLabel } from '../components/UI';
+const initial = () => ({ moradorId: '', moradorNome: '', dataHora: dataHoraLocalISO(), motivo: '', status: 'pendente', latitude: '', longitude: '', fotoVisita: '', assinatura: '' });
+export default function Visitas({ user }) {
+    const [form, setForm] = useState(initial), [tab, setTab] = useState('list'), [term, setTerm] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState(''), [success, setSuccess] = useState(''), [gpsStatus, setGpsStatus] = useState(''), [gpsBusy, setGpsBusy] = useState(false), [reset, setReset] = useState(0), [photoBusy, setPhotoBusy] = useState(false), [changing, setChanging] = useState(null);
+    const constraints = useMemo(() => term ? [orderBy('moradorNome'), startAt(term), endAt(term + '\uf8ff')] : [orderBy('criadoEm', 'desc')], [term]);
+    const data = usePaged('visitas', constraints);
+    const up = e => setForm(f => ({ ...f, [e.target.name]: e.target.value }));
+    async function foto(e) { const file = e.target.files?.[0]; setPhotoBusy(true); setError(''); try {
+        const img = await preparePhoto(file);
+        setForm(f => ({ ...f, fotoVisita: img }));
+    }
+    catch (err) {
+        e.target.value = '';
+        setForm(f => ({ ...f, fotoVisita: '' }));
+        setError(err.message);
+    }
+    finally {
+        setPhotoBusy(false);
+    } }
+    async function gps() { setGpsBusy(true); setGpsStatus('Capturando localização...'); try {
+        if (Capacitor.isNativePlatform()) {
+            const p = await Geolocation.requestPermissions();
+            if (p.location !== 'granted' && p.coarseLocation !== 'granted')
+                throw new Error('Permissão de localização não concedida.');
+        }
+        const p = await Geolocation.getCurrentPosition({ enableHighAccuracy: true, timeout: 20000 });
+        setForm(f => ({ ...f, latitude: String(p.coords.latitude), longitude: String(p.coords.longitude) }));
+        setGpsStatus('Localização capturada.');
+    }
+    catch (e) {
+        setGpsStatus('GPS indisponível. Confira as permissões e a localização do aparelho.');
+    }
+    finally {
+        setGpsBusy(false);
+    } }
+    async function salvar(e) { e.preventDefault(); if (busy || !form.moradorId)
+        return; setBusy(true); setError(''); setSuccess(''); try {
+        const r = await addDoc(collection(db, 'visitas'), { ...form, criadoPor: user.uid, criadoEm: serverTimestamp() });
+        await registrarAuditoria({ user, acao: 'AGENDOU_VISITA', entidade: 'visitas', entidadeId: r.id, detalhes: { moradorNome: form.moradorNome, motivo: form.motivo } });
+        setForm(initial());
+        setGpsStatus('');
+        setReset(v => v + 1);
+        setTab('list');
+        setSuccess('Visita salva.');
+        data.refresh();
+    }
+    catch (e) {
+        setError('Não foi possível salvar: ' + (e.code || e.message));
+    }
+    finally {
+        setBusy(false);
+    } }
+    async function status(id, s) { setChanging(id); setError(''); setSuccess(''); try {
+        await updateDoc(doc(db, 'visitas', id), { status: s });
+        await registrarAuditoria({ user, acao: 'ALTEROU_STATUS_VISITA', entidade: 'visitas', entidadeId: id, detalhes: { status: s } });
+        setSuccess('Status atualizado.');
+        data.refresh();
+    }
+    catch (e) {
+        setError('Não foi possível atualizar: ' + (e.code || e.message));
+    }
+    finally {
+        setChanging(null);
+    } }
+    const register = <><h2>Agendar visita</h2><p className="muted">Registre data, motivo, localização, foto e assinatura.</p><form className="form" onSubmit={salvar}><ResidentPicker value={form.moradorId} name={form.moradorNome} onSelect={m => setForm(f => ({ ...f, moradorId: m?.id || '', moradorNome: m?.nome || '' }))}/><label>Data e hora<input type="datetime-local" name="dataHora" value={form.dataHora} onChange={up} required/></label><label>Motivo<textarea name="motivo" value={form.motivo} onChange={up} required/></label><label>Foto da visita<input key={reset} type="file" accept="image/*" onChange={foto}/>{form.fotoVisita && <img alt="Foto da visita" className="preview-img" src={form.fotoVisita}/>}</label><button type="button" className="secondary-btn" onClick={gps} disabled={gpsBusy}><MapPin size={18}/> Capturar GPS</button>{gpsStatus && <div role="status" className="notice">{gpsStatus}{form.latitude && <p>{form.latitude}, {form.longitude}</p>}</div>}<div className="field"><strong>Assinatura digital</strong><SignaturePad resetKey={reset} onChange={assinatura => setForm(f => ({ ...f, assinatura }))}/></div><button className="primary-btn" disabled={busy || gpsBusy || photoBusy}>{busy ? 'Salvando...' : 'Salvar visita'}</button></form></>;
+    const list = <><h2>Visitas agendadas</h2><SearchBox onSearch={setTerm}/>{!data.loading && !data.items.length && !data.error && <Empty>Nenhuma visita encontrada.</Empty>}<div className="list">{data.items.map(v => <article className="list-item" key={v.id}><strong>{v.moradorNome}</strong><span>{dateLabel(v.dataHora)}</span><span className={`status ${v.status}`}>{v.status}</span><DemoMark record={v}/><p>{v.motivo}</p>{v.fotoVisita && <img loading="lazy" alt="Foto da visita" src={v.fotoVisita} className="thumb"/>}{v.assinatura && <img loading="lazy" alt="Assinatura" src={v.assinatura} className="signature-preview"/>}{v.latitude && <small>GPS: {v.latitude}, {v.longitude}</small>}<div className="row-actions">{['pendente', 'realizada', 'cancelada'].map(s => <button key={s} type="button" disabled={changing !== null || s === v.status} onClick={() => status(v.id, s)}>{s[0].toUpperCase() + s.slice(1)}</button>)}</div></article>)}</div><Pager data={data}/></>;
+    return <div className="page"><Heading title="Visitas domiciliares" description="Organize os agendamentos e acompanhe o andamento."><button className="primary-btn" onClick={() => { setTab('form'); window.scrollTo({ top: 0 }); }}>Nova visita</button></Heading><Feedback error={error} success={success}/><Workspace tab={tab} setTab={setTab} form={register} list={list} formTitle="Agendar" listTitle="Visitas"/></div>;
 }
-function gps(){if(!navigator.geolocation){setGpsStatus("GPS não suportado.");return}setGpsStatus("Capturando localização...");navigator.geolocation.getCurrentPosition(p=>{setForm(f=>({...f,latitude:String(p.coords.latitude),longitude:String(p.coords.longitude)}));setGpsStatus("Localização capturada.")},()=>setGpsStatus("Não foi possível capturar GPS."),{enableHighAccuracy:true,timeout:10000})}async function load(){const m=await getDocs(query(collection(db,"moradores"),orderBy("nome")));setMoradores(m.docs.map(d=>({id:d.id,...d.data()})));const v=await getDocs(query(collection(db,"visitas"),orderBy("criadoEm","desc")));setVisitas(v.docs.map(d=>({id:d.id,...d.data()})))}async function salvar(e){e.preventDefault();const ref=await addDoc(collection(db,"visitas"),{...form,criadoPor:user.uid,criadoEm:serverTimestamp()});await registrarAuditoria({user,acao:"AGENDOU_VISITA",entidade:"visitas",entidadeId:ref.id,detalhes:{moradorNome:form.moradorNome,motivo:form.motivo}});setForm(init);setGpsStatus("");load()}async function status(id,s){await updateDoc(doc(db,"visitas",id),{status:s});await registrarAuditoria({user,acao:"ALTEROU_STATUS_VISITA",entidade:"visitas",entidadeId:id,detalhes:{status:s}});load()}useEffect(()=>{load()},[]);return <div className="page two-columns"><section className="content-card"><h1>Agendamento de Visitas</h1><p className="muted">Com GPS, data/hora automática, foto e assinatura digital.</p><form onSubmit={salvar} className="form"><label>Morador<select name="moradorId" value={form.moradorId} onChange={up} required><option value="">Selecione</option>{moradores.map(m=><option key={m.id} value={m.id}>{m.nome}</option>)}</select></label><label>Data e hora<input type="datetime-local" name="dataHora" value={form.dataHora} onChange={up} required/></label><label>Motivo<textarea name="motivo" value={form.motivo} onChange={up} required/></label><label>Foto da visita<input type="file" name="fotoVisita" accept="image/*" onChange={up}/>{form.fotoVisita&&<img src={form.fotoVisita} className="preview-img"/>}</label><div><button type="button" className="secondary-btn" onClick={gps}>Capturar GPS</button>{gpsStatus&&<p className="muted">{gpsStatus}</p>}{form.latitude&&<p className="muted">Lat: {form.latitude} | Long: {form.longitude}</p>}</div><label>Assinatura digital<SignaturePad onChange={assinatura=>setForm(f=>({...f,assinatura}))}/></label><button className="primary-btn">Salvar visita</button></form></section><section className="content-card"><h2>Visitas agendadas</h2>{visitas.length===0?<p className="muted">Nenhuma visita.</p>:<div className="list">{visitas.map(v=><div className="list-item" key={v.id}><strong>{v.moradorNome}</strong><span>{v.dataHora}</span><small>{v.motivo}</small>{v.fotoVisita&&<img src={v.fotoVisita} className="thumb"/>}{v.assinatura&&<img src={v.assinatura} className="signature-preview"/>}{v.latitude&&<small>GPS: {v.latitude}, {v.longitude}</small>}<div className="row-actions"><button onClick={()=>status(v.id,"pendente")}>Pendente</button><button onClick={()=>status(v.id,"realizada")}>Realizada</button><button onClick={()=>status(v.id,"cancelada")}>Cancelada</button></div><span className={`status ${v.status}`}>{v.status}</span></div>)}</div>}</section></div>}

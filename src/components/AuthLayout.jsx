@@ -1,0 +1,3 @@
+import React from 'react';
+import { BrandIcon } from './BrandIcon';
+export default function AuthLayout({ title, description, large, children }) { return <section className="auth-page"><aside className="auth-intro"><div className="eyebrow" style={{ color: '#d9faf1' }}>Gestão em saúde</div><BrandIcon className="sc-intro-brand"/><h1>Saúde Comunitária</h1><p>Organize moradores, atendimentos e visitas domiciliares em um único ambiente.</p></aside><div className={`auth-card ${large ? 'large' : ''}`}><div className="auth-logo"><BrandIcon/></div><h1>{title}</h1><p>{description}</p>{children}</div></section>; }

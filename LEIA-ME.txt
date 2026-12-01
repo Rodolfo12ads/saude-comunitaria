@@ -1,0 +1,73 @@
+# Carga de dados fictícios — Saúde Comunitária
+
+Este pacote gera dados de demonstração no Firebase do projeto Saúde Comunitária.
+
+## Quantidades (modo --full)
+
+- 10.000 moradores
+- 30.000 visitas
+- 30.000 atendimentos
+- Total: 70.000 documentos
+
+**A auditoria não é preenchida artificialmente.** Ela é um registro imutável do que os usuários realmente fazem. Os testes de cadastro, alteração e visitas devem gerar auditoria pelo próprio aplicativo.
+
+## Segurança e cuidados
+
+1. Faça um backup antes da carga.
+2. Confirme que está apontando para o Firebase de desenvolvimento/teste, não para a base de produção com dados reais.
+3. Entre com uma conta administradora já aprovada e ativa no app.
+4. O script não cria usuários no Firebase Authentication.
+5. Os documentos de teste usam IDs com prefixo `demo_` e identificadores `TESTE-...`; não são CPFs/CNS válidos.
+6. Visitas e atendimentos ficam vinculados aos moradores fictícios.
+7. O script não cria fotos, assinaturas ou coordenadas GPS falsas.
+8. Não execute `cleanup` se você tiver alterado manualmente documentos com IDs `demo_`.
+
+## Instalação
+
+Extraia o ZIP na pasta do projeto, onde está o `package.json`.
+
+Abra o terminal nessa pasta e execute:
+
+```bash
+npm install
+```
+
+O script usa o arquivo `.env.local` que já existe no projeto e lê as variáveis `VITE_FIREBASE_*`. Não compartilhe esse arquivo.
+
+## Gerar os dados
+
+No terminal:
+
+```bash
+node scripts/seed-dados.js seed
+```
+
+O comando padrão gera 700 documentos (100 moradores, 300 visitas e 300 atendimentos). Para gerar 70.000, execute `node scripts/seed-dados.js seed --full`.
+Informe o e-mail e a senha de um administrador aprovado. A senha fica visível no terminal; use um terminal privado. Depois, digite `GERAR` para confirmar. A carga completa sobrescreve os IDs do piloto.
+
+O script grava em lotes de 400 documentos para evitar ultrapassar o limite de operações por lote do Firestore. A carga pode demorar e gerar custos de leitura/escrita conforme o plano e a região do Firebase.
+
+## Excluir somente os dados gerados por este script
+
+```bash
+node scripts/seed-dados.js cleanup
+```
+
+Para remover a carga completa, use `node scripts/seed-dados.js cleanup --full`. O modo padrão remove apenas os IDs do piloto. Informe a mesma conta e digite `EXCLUIR`. A rotina apaga somente os IDs fixos `demo_morador_...`, `demo_visita_...` e `demo_atendimento_...`.
+
+## Importante sobre as regras do Firestore
+
+A conta usada precisa estar autenticada e ter perfil `admin`, `ativo: true` e `aprovado: true`. As regras publicadas também precisam permitir criação/leitura das coleções `moradores`, `visitas` e `atendimentos`, e exclusão por administrador para a rotina de limpeza.
+
+Se aparecer `permission-denied`, pare e revise as regras publicadas no Firebase Console. Não enfraqueça as regras para fazer a carga funcionar.
+
+## Conferência
+
+Após a carga, abra o aplicativo e confira:
+- Dashboard: total de moradores, idosos, gestantes, hipertensos, diabéticos, visitas pendentes e atendimentos.
+- Moradores: busca/listagem e histórico.
+- Visitas: registros e status.
+- Atendimentos: histórico por morador.
+- Relatórios: indicadores gerais.
+
+Os dados são exclusivamente demonstrativos. Não devem ser usados para decisões clínicas, atendimento real ou relatórios oficiais.

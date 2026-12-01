@@ -1,1 +1,38 @@
-node_modules
+# Dependências
+node_modules/
+dist/
+
+# Firebase e configurações locais
+.env
+.env.*
+!.env.example
+*serviceAccount*.json
+
+# Chaves e certificados
+*.jks
+*.keystore
+*.pem
+*.p12
+key.properties
+
+# Android Studio
+.idea/
+.gradle/
+android/local.properties
+android/build/
+android/app/build/
+android/app/release/
+android/app/debug/
+android/app/src/main/assets/public/
+
+# Arquivos compilados
+*.apk
+*.aab
+
+# Backups
+android_backup*/
+src-backup*/
+*.zip
+
+# Logs
+*.log
