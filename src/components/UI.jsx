@@ -49,7 +49,7 @@ export function ResidentPicker({ value, name, onSelect }) {
   return <div className="field">
     {value ? <div className="notice"><strong>Morador selecionado: {name}</strong><div className="row-actions"><button type="button" onClick={() => { onSelect(null); setTerm(''); }}>Trocar morador</button></div></div> : <>
       <label>Buscar morador<input value={term} onChange={e => setTerm(e.target.value)} placeholder="Digite o início do nome" autoComplete="off"/></label>
-      <small className="caption">Resultados automáticos (até 20 por busca).</small>
+      
       {busy && <small role="status">Buscando...</small>}<Feedback error={error}/>
       {term.trim() && !busy && !error && !items.length && <small className="muted">Nenhum morador encontrado.</small>}
       {items.length > 0 && <div className="resident-suggestions" aria-label="Resultados da busca">{items.map(m => <button type="button" className="resident-suggestion" key={m.id} onClick={() => { onSelect(m); setTerm(''); }}><strong>{m.nome}</strong><small>{m.bairro || 'Sem bairro'} • {m.cpfOuCns || 'Documento não informado'}</small><DemoMark record={m}/></button>)}</div>}

@@ -231,57 +231,7 @@ async function atualizarDados() {
       let changed = 0;
       for (const item of snap.docs) {
         const d = item.data(), patch = {};
-        const match = item.id.match(new RegExp('^demo_' + stem + '_(\\d{5})
-  // IDs fixos: apaga apenas os documentos criados por este script.
-  for (const [name, count, stem] of [
-    ["visitas", COUNTS.visitas, "visita"],
-    ["atendimentos", COUNTS.atendimentos, "atendimento"],
-    ["moradores", COUNTS.moradores, "morador"],
-  ]) {
-    console.log(`Removendo ${name} de teste...`);
-    const items = Array.from({length:count}, (_,i) => ({
-      id: `${PREFIX}${stem}_${pad(i+1)}`, delete: true
-    }));
-    await commitItems(items, name, count);
-  }
-  console.log("Registros fictícios removidos.");
-}
-
-const rl = readline.createInterface({input, output});
-try {
-  console.log(`Projeto Firebase: ${config.projectId}. Use somente ambiente de teste.`);
-  const email = await rl.question("E-mail do administrador aprovado no app: ");
-  const password = await rl.question("Senha: ");
-  const mode = (process.argv[2] || "seed").toLowerCase();
-  if (!["seed","cleanup","corrigir-nomes","atualizar-dados"].includes(mode)) throw new Error("Use: node scripts/seed-dados.js seed, cleanup, corrigir-nomes ou atualizar-dados");
-  if (mode === "seed") {
-    console.log(`ATENÇÃO: serão gravados ${Object.values(COUNTS).reduce((a,b)=>a+b,0)} documentos de teste no projeto ${config.projectId}.`);
-    const confirm = await rl.question("Digite GERAR para continuar: ");
-    if (confirm !== "GERAR") { console.log("Operação cancelada."); process.exit(0); }
-  } else if (mode === "atualizar-dados") {
-    console.log("Atualiza índices de busca em todos os registros e melhora somente os campos de demonstração identificados. Não apaga documentos.");
-    const confirm = await rl.question("Digite ATUALIZAR para continuar: ");
-    if (confirm !== "ATUALIZAR") { console.log("Operação cancelada."); process.exit(0); }
-  } else if (mode === "corrigir-nomes") {
-    const confirm = await rl.question("Digite CORRIGIR para atualizar os nomes fictícios: ");
-    if (confirm !== "CORRIGIR") { console.log("Operação cancelada."); process.exit(0); }
-  } else {
-    console.log("ATENÇÃO: serão apagados somente documentos com IDs demo_ definidos neste script.");
-    const confirm = await rl.question("Digite EXCLUIR para continuar: ");
-    if (confirm !== "EXCLUIR") { console.log("Operação cancelada."); process.exit(0); }
-  }
-  const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
-  const profile = (await getDoc(doc(db, "users", credential.user.uid))).data();
-  if (!profile || profile.perfil !== "admin" || profile.ativo !== true || profile.aprovado !== true) throw new Error("Conta sem perfil administrador ativo e aprovado.");
-  await (mode === "seed" ? seed(credential.user.uid) : mode === "corrigir-nomes" ? corrigirNomes() : mode === "atualizar-dados" ? atualizarDados() : cleanup());
-} catch (error) {
-  console.error("Falha na operação:", error.code || "", error.message || error);
-  process.exitCode = 1;
-} finally {
-  await signOut(auth).catch(() => {});
-  rl.close();
-}
-));
+        const match = item.id.match(new RegExp("^demo_" + stem + "_([0-9]{5})$"));
         const demo = Boolean(match && (d.origemTeste === true || (name === "moradores" && /^TESTE-\d+$/.test(d.documentoLimpo || ""))));
         const i = match ? Number(match[1]) : 0;
         let nome = String(d[field] || "");
@@ -345,11 +295,17 @@ try {
   const email = await rl.question("E-mail do administrador aprovado no app: ");
   const password = await rl.question("Senha: ");
   const mode = (process.argv[2] || "seed").toLowerCase();
-  if (!["seed","cleanup","corrigir-nomes"].includes(mode)) throw new Error("Use: node scripts/seed-dados.js seed ou cleanup");
+  if (!["seed","cleanup","corrigir-nomes","atualizar-dados"].includes(mode)) throw new Error("Use: node scripts/seed-dados.js seed, cleanup, corrigir-nomes ou atualizar-dados");
   if (mode === "seed") {
     console.log(`ATENÇÃO: serão gravados ${Object.values(COUNTS).reduce((a,b)=>a+b,0)} documentos de teste no projeto ${config.projectId}.`);
     const confirm = await rl.question("Digite GERAR para continuar: ");
     if (confirm !== "GERAR") { console.log("Operação cancelada."); process.exit(0); }
+  } else if (mode === "atualizar-dados") {
+    const confirm = await rl.question("Digite ATUALIZAR para continuar: ");
+    if (confirm !== "ATUALIZAR") {
+        console.log("Operacao cancelada.");
+        process.exit(0);
+    }
   } else if (mode === "corrigir-nomes") {
     const confirm = await rl.question("Digite CORRIGIR para atualizar os nomes fictícios: ");
     if (confirm !== "CORRIGIR") { console.log("Operação cancelada."); process.exit(0); }
@@ -361,7 +317,7 @@ try {
   const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
   const profile = (await getDoc(doc(db, "users", credential.user.uid))).data();
   if (!profile || profile.perfil !== "admin" || profile.ativo !== true || profile.aprovado !== true) throw new Error("Conta sem perfil administrador ativo e aprovado.");
-  await (mode === "seed" ? seed(credential.user.uid) : mode === "corrigir-nomes" ? corrigirNomes() : cleanup());
+  await (mode === "seed" ? seed(credential.user.uid) : mode === "corrigir-nomes" ? corrigirNomes() : mode === "atualizar-dados" ? atualizarDados() : cleanup());
 } catch (error) {
   console.error("Falha na operação:", error.code || "", error.message || error);
   process.exitCode = 1;
